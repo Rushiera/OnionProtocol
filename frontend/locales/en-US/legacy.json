@@ -7419,5 +7419,11 @@
   "，释放": "Released",
   "：BepInEx 必须为绝对路径": "BepInEx requires an absolute path",
   "｜Shader 来源未匹配": "Shader source is not matched.",
-  "｜多候选": "There are more candidates."
+  "｜多候选": "There are more candidates.",
+  "使用该 Mod 的卡片": "Cards using this Mod",
+  "关闭卡片列表": "Close card list",
+  "加载更多": "Load more",
+  "查看使用该 Mod 的卡片": "View cards using this Mod",
+  "已显示 {count} / {total} 张卡片": "Showing {count} / {total} cards",
+  "没有卡片使用这个 Mod。": "No cards use this Mod."
 }
