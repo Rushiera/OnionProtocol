@@ -6,34 +6,33 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
 
+// One variant per call keeps memory bounded and lets the editor stop
+// between files. ModelExportCoordinate still verifies the source token,
+// round-trips KKEx and publishes with a no-replace rename.
+func (a *App) ModelExportVariant(id, dir, name string, cover []byte, changes []ModelMaterialChange) (EditorResult, error) {
+	if !filepath.IsAbs(dir) || !filepath.IsLocal(name) || filepath.Base(name) != name ||
+		strings.ContainsAny(name, `\/:*?"<>|`) || !strings.EqualFold(filepath.Ext(name), ".png") ||
+		strings.TrimSpace(name[:len(name)-4]) == "" {
+		return EditorResult{}, errors.New("请打开可编辑的角色并选择新的 PNG 文件")
+	}
+	target := filepath.Join(dir, name)
+	if _, err := os.Lstat(target); err == nil {
+		return EditorResult{Output: target}, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return EditorResult{}, err
+	}
+	return a.ModelExportCoordinate(id, target, cover, changes)
+}
+
 func (a *App) ModelExportCoordinate(id, target string, cover []byte, changes []ModelMaterialChange) (EditorResult, error) {
 	a.editorMu.Lock()
 	defer a.editorMu.Unlock()
-	m := &a.model
-	m.Lock()
-	path, token, outfit, active, draft := m.sourcePath, m.editToken(), m.outfit, m.id, m.sculpt
-	m.Unlock()
-	if id == "" || id != active || token == "" || !strings.EqualFold(filepath.Ext(target), ".png") {
-		return EditorResult{}, errors.New("请打开可编辑的角色并选择新的 PNG 文件")
-	}
-	card, err := editorLoadVersion(path, token)
-	if err != nil {
-		return EditorResult{}, err
-	}
-	if err = draft.apply(card, outfit); err != nil {
-		return EditorResult{}, err
-	}
-	if len(changes) > 0 {
-		if err = applyMaterialChanges(card, outfit, changes); err != nil {
-			return EditorResult{}, err
-		}
-	}
-	name := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
-	data, err := coordinatePNG(card, outfit, name, cover)
+	data, err := a.outfitData(id, target, cover, changes)
 	if err != nil {
 		return EditorResult{}, err
 	}
@@ -41,6 +40,32 @@ func (a *App) ModelExportCoordinate(id, target string, cover []byte, changes []M
 		return EditorResult{}, err
 	}
 	return EditorResult{Output: target, Verified: true}, nil
+}
+
+func (a *App) outfitData(id, target string, cover []byte, changes []ModelMaterialChange) ([]byte, error) {
+	m := &a.model
+	m.Lock()
+	root := m.root
+	path, token, outfit, active, draft := m.sourcePath, m.editToken(), m.outfit, m.id, m.sculpt
+	m.Unlock()
+	if id == "" || id != active || token == "" || !strings.EqualFold(filepath.Ext(target), ".png") {
+		return nil, errors.New("请打开可编辑的角色并选择新的 PNG 文件")
+	}
+	card, err := editorLoadVersion(path, token)
+	if err != nil {
+		return nil, err
+	}
+	card.meRoot = root
+	if err = draft.apply(card, outfit); err != nil {
+		return nil, err
+	}
+	if len(changes) > 0 {
+		if err = applyMaterialChanges(card, outfit, changes); err != nil {
+			return nil, err
+		}
+	}
+	name := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
+	return coordinatePNG(card, outfit, name, cover)
 }
 
 // Construct a new coordinate from the selected set only. Never embed the
@@ -54,7 +79,7 @@ func coordinatePNG(c *editorCard, outfit int, name string, cover []byte) ([]byte
 		return nil, err
 	}
 	raw := r.coordinate.items[outfit].binary()
-	result := &editorCard{game: c.game}
+	result := &editorCard{game: c.game, meRoot: c.meRoot}
 	ex := mpEditorMap()
 	result.add("KKEx", "3", ex)
 	rows, err := garmentRecords(c)

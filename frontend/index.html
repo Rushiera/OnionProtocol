@@ -1167,6 +1167,7 @@
         <symbol id="plugin-icon-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-9 4h4"/></symbol>
         <symbol id="plugin-icon-puzzle" viewBox="0 0 24 24"><path d="M12 4a2 2 0 1 1 4 0v2h3a1 1 0 0 1 1 1v3h1a2 2 0 1 1 0 4h-1v5a1 1 0 0 1-1 1h-5v-2a2 2 0 1 0-4 0v2H5a1 1 0 0 1-1-1v-5h2a2 2 0 1 0 0-4H4V7a1 1 0 0 1 1-1h7V4Z"/></symbol>
         <symbol id="plugin-icon-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="plugin-icon-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
         <symbol id="plugin-icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
         <symbol id="plugin-icon-warn" viewBox="0 0 24 24"><path d="m10.3 4.3-8 14a1.7 1.7 0 0 0 1.5 2.5h16.4a1.7 1.7 0 0 0 1.5-2.5l-8-14a2 2 0 0 0-3.4 0ZM12 9v4m0 3.5v.1"/></symbol>
       </svg>
@@ -1217,6 +1218,8 @@
                   <button type="button" data-filter="enabled" aria-pressed="false"><span>已启用</span><span class="plugin-filter-count"></span></button>
                   <button type="button" data-filter="disabled" aria-pressed="false"><span>已禁用</span><span class="plugin-filter-count"></span></button>
                   <button type="button" data-filter="problem" aria-pressed="false"><span>有问题</span><span class="plugin-filter-count"></span></button>
+                  <button type="button" data-filter="runtime" aria-pressed="false"><span>异常日志</span><span class="plugin-filter-count"></span></button>
+                  <button type="button" data-filter="guarded" aria-pressed="false"><svg class="plugin-icon" aria-hidden="true"><use href="#plugin-icon-shield"/></svg><span data-i18n="plugins.guard.filter">受保护</span><span class="plugin-filter-count"></span></button>
                 </div>
               </header>
               <div class="plugin-table-frame" id="plugin-local-frame" tabindex="0" role="region" aria-label="本地插件表格滚动区域" data-i18n-aria-label="plugins.plugin_local_frame.aria_label">
@@ -1402,8 +1405,8 @@
             <path d="M39 33 82 57 125 33M82 57V106"/>
             <path d="M7 85C13 110 142 83 156 54M146 57 156 54 157 64" stroke-width="3"/>
           </svg>
-          <h2 id="model-heading" data-i18n="model.heading">拖入 PNG 角色卡</h2>
-          <p id="model-hint" data-i18n="model.hint">从软件设置中的 KK / KKS 目录读取模型和动作，仅在本机渲染。</p>
+          <h2 id="model-heading" data-i18n="model.heading">拖入角色卡或服装卡</h2>
+          <p id="model-hint" data-i18n="model.hint">直接拖入服装卡，用游戏人台试穿。换人时保留这套衣装。</p>
           <progress id="model-progress" aria-label="正在加载模型" hidden data-i18n-aria-label="model.progress.aria_label"></progress>
           <section id="model-root-repair" aria-labelledby="model-heading" hidden>
             <div id="model-root-issues"></div>
@@ -1417,6 +1420,8 @@
             <div class="game-search" id="model-root-finder" aria-label="查找可用的游戏目录" hidden data-i18n-aria-label="model.root_finder.aria_label"></div>
           </section>
           <button type="button" class="share-button share-primary" id="model-pick" data-i18n="model.pick">选择角色卡</button>
+          <button type="button" class="share-button" id="model-fit-pick" data-i18n="model.fit_pick">选择服装卡</button>
+          <button type="button" class="share-button" id="model-fit-cancel" data-i18n="model.fit_cancel" hidden>取消试穿</button>
           <button type="button" class="share-button" id="model-settings" data-i18n="model.settings">软件设置</button>
           <button type="button" class="share-button" id="model-missing-repair" hidden data-i18n="model.missing_repair">前往 Mod 缺失补全</button>
         </div>
@@ -1439,6 +1444,11 @@
           </div>
           <button type="button" id="model-missing" aria-haspopup="dialog" aria-controls="model-missing-dialog" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v5m0 3v.1"/></svg>
+            <span role="status"></span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+          <button type="button" id="model-local-me" aria-haspopup="dialog" aria-controls="model-local-me-dialog" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 6"/></svg>
             <span role="status"></span>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
           </button>
@@ -2188,7 +2198,7 @@
             <p id="as-status" role="status"></p>
             <div class="model-row">
               <button type="button" class="share-button" id="as-apply" data-i18n="model.as_apply">应用到预览</button>
-              <button type="button" class="share-button" id="as-export" title="用当前镜头作卡面，导出衣装和饰品，不含发型与捏脸数据" data-i18n="model.as_export" data-i18n-title="model.as_export.title">导出服装卡</button>
+              <button type="button" class="share-button" id="as-export" title="按所选卡面导出衣装和饰品" data-i18n="model.as_export" data-i18n-title="model.as_export.title">导出服装卡</button>
               <button type="button" class="share-button share-primary" id="as-save" data-i18n="model.as_save">另存角色卡</button>
             </div>
           </footer>
@@ -2378,6 +2388,7 @@
             <p id="me-draft" role="status" hidden></p>
             <div class="model-row"><button type="button" id="me-reset" class="share-button" data-i18n="model.me_reset">还原材质</button>
               <button type="button" id="me-apply" class="share-button" hidden data-i18n="model.me_apply">应用到预览</button>
+              <button type="button" id="me-batch-open" class="share-button" hidden></button>
               <button type="button" id="me-save" class="share-button share-primary" data-i18n="model.me_save">另存角色卡</button></div>
           </footer>
           </div>
@@ -2447,6 +2458,21 @@
       <ul id="model-missing-rows" data-onion-literal></ul>
       <footer><span>仅加入检查队列，不会自动下载。</span>
         <button type="button" id="model-missing-send" class="share-button share-primary" data-i18n="model.missing_send">前往 Mod 缺失补全</button>
+      </footer>
+    </dialog>
+    <dialog id="model-local-me-dialog" aria-labelledby="model-local-me-title" aria-describedby="model-local-me-help">
+      <header><h2 id="model-local-me-title" data-i18n="model.local_me.title">ME 外置贴图</h2>
+        <form method="dialog"><button class="share-button" autofocus>关闭</button></form>
+      </header>
+      <p id="model-local-me-summary"></p>
+      <code id="model-local-me-dir" data-onion-literal></code>
+      <p id="model-local-me-help"></p>
+      <ul id="model-local-me-rows" data-onion-literal></ul>
+      <p id="model-local-me-status" role="status"></p>
+      <footer>
+        <button type="button" class="share-button" id="model-local-me-copy" data-i18n="model.local_me.copy">复制缺失清单</button>
+        <button type="button" class="share-button" id="model-local-me-reload" data-i18n="model.local_me.reload">重新载入</button>
+        <button type="button" class="share-button share-primary" id="model-local-me-save" data-i18n="model.local_me.save">内嵌贴图并另存</button>
       </footer>
     </dialog>
     <dialog id="model-audit-dialog" aria-labelledby="model-audit-title">
@@ -4264,8 +4290,13 @@
   <dialog class="share-dialog" id="share-work-dialog" aria-labelledby="share-work-title">
     <header><h2 id="share-work-title">正在处理</h2></header>
     <div class="share-dialog-body">
+      <p class="share-hint" id="share-work-file" data-onion-literal hidden></p>
       <progress id="share-work-progress" aria-label="正在处理" data-i18n-aria-label="share.work_progress.aria_label"></progress>
-      <p class="share-hint" id="share-work-file" hidden></p>
+      <div id="share-work-transfer" hidden>
+        <div class="share-work-stats"><span id="share-work-size"></span><strong id="share-work-rate"></strong></div>
+        <div class="share-work-stats"><span data-i18n="share.transfer.overall">总进度</span><span id="share-work-bytes"></span></div>
+        <progress id="share-work-total" aria-label="总进度" data-i18n-aria-label="share.transfer.overall"></progress>
+      </div>
     </div>
     <footer id="share-work-footer" hidden><button type="button" class="share-button" data-task-logs>查看运行日志</button><button type="button" class="share-button" id="share-work-cancel">取消</button></footer>
   </dialog>

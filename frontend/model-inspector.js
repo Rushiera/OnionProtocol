@@ -166,7 +166,9 @@ export function inspectorPanel(api){
     view.setAttribute("aria-label",view.title);
     view.setAttribute("aria-haspopup","dialog");
     view.append(thumb);
-    node.prepend(view,preview);body.append(replace,save,remove);
+    const hint=el("span","me-drop-hint");
+    window.onionI18n.bind(hint,"model.me_drop_hint");
+    node.prepend(view,preview);body.append(replace,save,remove,hint);
     const uv=el("div","me-inline-uv");
     const values=()=>api.uv(key);
     const inputs=["缩放 X","缩放 Y","偏移 X","偏移 Y"].map((axis,i)=>{
@@ -231,13 +233,15 @@ export function inspectorPanel(api){
     if(kind==="texture"){
       sync=textureFields(node,body,name,key,label);
     }else if(kind==="float"){
-      const opts=enums[key],initial=value()[0];
-      if(opts&&Number.isInteger(initial)&&opts[initial]!=null){
+      const control=api.control?.(key),initial=value()[0];
+      // Manifest enums can be sparse. Keep their actual stored numbers.
+      const opts=control===true?null:control??enums[key]?.map((name,i)=>[i,name]);
+      if(opts?.some(([n])=>n===initial)){
         const select=el("select");select.setAttribute("aria-label",label);
-        opts.forEach((n,i)=>select.add(new Option(n,i)));
+        for(const [n,text] of opts)select.add(new Option(text,n));
         select.onchange=()=>api.set(kind,key,[Number(select.value)]);
         body.append(select);sync=()=>{select.value=String(value()[0]);};
-      }else if(toggles.test(key)&&(initial===0||initial===1)){
+      }else if((control===true||!control&&toggles.test(key))&&(initial===0||initial===1)){
         const toggle=input("checkbox",label);
         toggle.onchange=()=>api.set(kind,key,[Number(toggle.checked)]);
         body.append(toggle);sync=()=>{toggle.checked=!!value()[0];};

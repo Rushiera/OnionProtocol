@@ -159,7 +159,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
     if(closed||!parts[part])return null;
     return {mesh:parts[part],index:layout.meshes[part].slots?.[sub]??sub,uv};
   }
-  let sent=-1,lastMotion=null;
+  let sent=-1,lastMotion=null,painted=-1,waitingForPaint;
   async function changeClip(motion,effects){
     const data=motion?motion.encode(effects):new ArrayBuffer(0);
     const response=await fetch(url+"&clip",{method:"POST",body:data,cache:"no-store"});
@@ -200,7 +200,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
           ({kind,property,value,scale,offset,shader,queue:queue??(shader?.startsWith("KKLT/")?source.queue:-2),image:b.restored?.has(property)?
             files.get(b.restored.get(property)?.image)??-2:files.get(bitmap)??-1}));
         // A live shader swap starts from a fresh Unity material.
-        if(source.faceBlushRate!=null&&fields.some(f=>f.kind==="shader"&&(f.shader==="Az/StandardSkin"||f.shader==="KKLT/Skin")))
+        if(source.faceBlushRate!=null&&fields.some(f=>f.kind==="shader"&&(f.shader==="Az/StandardSkin"||f.shader==="KKLT/Skin"||f.shader==="KKLT/SkinTess")))
           fields.push({kind:"color",property:"_overcolor2",value:source.colors._overcolor2});
         if(!slots)entries.push({part,slot:b.index,data,fields});
         else slots.forEach((sourceSlot,slot)=>{
@@ -391,6 +391,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
       if(stale())return;
       if(sent!==materialSession.version)await sendDrafts();
       if(stale())return;
+      const frameVersion=sent;
       const body=extended.subarray(0,length);
       let buffer;
       if(fast){
@@ -411,6 +412,8 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
         if(!paint&&!delta)return;
         try{
           if(!present.draw(new Uint32Array(buffer),w,h,vignette,delta?history:null,paint))return;
+          painted=frameVersion;
+          if(waitingForPaint?.version===painted)waitingForPaint.finish(true);
           meter.present();
           if(fps){
             const title=w+" × "+h+" · "+(present.reduced?"动态分辨率，暂停可查看原分辨率":"实际更新帧率，静止时按需刷新");
@@ -429,11 +432,24 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
     }
   }
   const api={ready:false,waiting,request,visible,pick,
+    // A successful draft upload alone says nothing about the canvas pixels.
+    // Wait for the matching frame, including when playback is paused.
+    waitForMaterial(version){
+      waitingForPaint?.finish(false);
+      if(closed||!shown)return Promise.resolve(false);
+      if(painted===version)return Promise.resolve(true);
+      return new Promise(resolve=>{
+        const finish=ok=>{clearTimeout(timer);waitingForPaint=null;resolve(ok);};
+        const timer=setTimeout(()=>finish(false),30000);
+        waitingForPaint={version,finish};
+      });
+    },
     markUV:layout.renderStatus?.uvPicking?markUV:null,
     get smoothMotion(){return layout.clipSampling&&stream?.ready;},
     get canSample(){return busy<limit();},
     dispose(){
       closed=true;pending=null;
+      waitingForPaint?.finish(false);
       playback.clear();
       stream?.close();
       history.image=history.rgba=null;

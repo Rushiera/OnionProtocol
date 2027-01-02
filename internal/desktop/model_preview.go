@@ -30,6 +30,7 @@ type modelOpening struct {
 type modelPreview struct {
 	sync.Mutex
 	kkIndex, kksIndex       previewModIndex
+	kklt                    kkltCache
 	cancel                  context.CancelFunc
 	id, root                string
 	sourcePath, sourceToken string
@@ -59,6 +60,7 @@ type modelPreview struct {
 }
 
 type ModelInfo struct {
+	KKLTVersion       string                         `json:"kkltVersion"`
 	Sculpt            modelFields                    `json:"sculpt,omitempty"`
 	Heel              *previewHeel                   `json:"heel,omitempty"`
 	Compatibility     modelCompatibility             `json:"compatibility"`
@@ -78,6 +80,7 @@ type ModelInfo struct {
 	HasShoeChoice     bool                           `json:"hasShoeChoice"`
 	MaterialSlots     map[string]previewMaterialSlot `json:"materialSlots,omitempty"`
 	ClothingUnlocked  bool                           `json:"clothingUnlocked,omitempty"`
+	LocalTextures     *ModelLocalTextures            `json:"localTextures,omitempty"`
 	UnresolvedMods    previewModReport               `json:"unresolvedMods,omitempty"`
 	HairColors        []any                          `json:"hairColors"`
 	HairTints         []ModelHairTint                `json:"hairTints"`
@@ -329,6 +332,7 @@ func boundedPreview(character modelFields, limit int) (modelFields, int) {
 }
 
 func (a *App) ModelStop() {
+	a.ModelCloseCover("")
 	a.unity.pool.clear()
 	a.unity.scenes.clear()
 	m := &a.model
@@ -450,6 +454,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	if err != nil {
 		return info, err
 	}
+	card.meRoot = root
 	saved := 0
 	if status := card.block("Status"); status != nil {
 		saved, _ = status.data.at("coordinateType").integer()
@@ -562,7 +567,9 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		}
 	}
 	unresolved := previewModReport{}
-	materials, notes := a.resolveTryOn(ctx, card, character, outfit, external, unresolved, cardFeed)
+	local := &localME{root: root}
+	materials, notes := a.resolveTryOn(ctx, card, character, outfit, external, unresolved, cardFeed, local)
+	local.files = nil
 	for _, piece := range character["pieces"].([]modelFields) {
 		if piece["role"] == "head" && len(materials.headTargets) != 0 {
 			piece["headTargets"] = materials.headTargets
@@ -826,6 +833,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	}
 	bindings := a.recoverAccessoryBindings(ctx, character, reply.Meshes, reply.Warnings)
 	accessoryTints, emptyPupils := modelSurfaceChoices(character)
+	compat.BodyMasks = a.garmentBodyMasks(ctx, root, card.game, character, &materials)
 	var eyes []previewEyeController
 	if card.game == "kk" {
 		if !emptyPupils["L"] || !emptyPupils["R"] || hasIrisLayer(materials) {
@@ -867,6 +875,10 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	var makerState []makerSurface
 	if card.game == "kk" && outfit == 0 && effects == nil {
 		makerImage, makerState = readMakerReference(unityExecutableDir(), card.token)
+	}
+	var kkltVersion string
+	if game == "kk" {
+		_, kkltVersion = a.previewShaderPackages(ctx, game, root).selectKKLT(m.kklt.versionOf)
 	}
 	m.Lock()
 	defer m.Unlock()
@@ -927,6 +939,8 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	info.MaterialSlots = selectedSlots
 	info.ClothingUnlocked = previewClothingUnlocked(card, outfit, effects)
 	info.UnresolvedMods = unresolved
+	info.LocalTextures = local.report
+	info.KKLTVersion = kkltVersion
 	info.OutfitNames = modelOutfitNames(source, count)
 	if effects != nil {
 		if sculpt != nil && sculpt.trial != nil {
@@ -1053,6 +1067,10 @@ func packetTexture(packet []byte, offset int) []byte {
 }
 
 func (a *App) modelData(w http.ResponseWriter, r *http.Request) {
+	if studio := a.cover.Load(); studio != nil && studio.id == r.URL.Query().Get("id") {
+		studio.app.modelData(w, r)
+		return
+	}
 	m := &a.model
 	m.Lock()
 	var packet []byte

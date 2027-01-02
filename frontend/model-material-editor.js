@@ -5,7 +5,7 @@ import {inspectorPanel} from "./model-inspector.js";
 import {colorDialog,textureDialog,paintChip} from "./model-material-dialogs.js";
 import {shaderProfiles} from "./model-shader-profiles.js";
 import {azNames} from "./model-az-profiles.js";
-import {kkltNames} from "./model-kklt-profiles.js";
+import {kkltNamesFor} from "./model-kklt-profiles.js";
 const get=id=>document.getElementById("me-"+id);
 const colorNames={_Color:"主色",_Color2:"副色",_Color3:"第三色",_ShadowColor:"阴影色",_shadowcolor:"阴影色",_LineColor:"描边色",_EmissionColor:"发光色",_SpecularColor:"高光色",_RimColor:"边缘光"};
 const floatNames={_ShadowExtend:"阴影范围",_ShadowPower:"阴影强度",_rimpower:"边缘光",_LineWidthS:"描边宽度",_Metallic:"金属度",_Glossiness:"光泽",_Smoothness:"光滑度",_SpecularPower:"高光强度",_Emission:"发光强度",_Cutoff:"透明裁切",_NormalScale:"法线强度",_BumpScale:"凹凸强度",_DetailNormalMapScale:"细节法线强度",_DetailMaskScale:"细节遮罩强度",_DetailRLineR:"细节红通道",_DetailBLineG:"细节蓝通道",_linetexon:"材质线条",_linewidth:"原生描边宽度",_outline:"原生描边",_ShadowExtendAnother:"第二层阴影范围"};
@@ -17,7 +17,7 @@ const round=x=>Number(x.toFixed(5));
 const option=(node,key,text)=>node.append(new Option(text,key));
 // Put the original and common replacements in the first screenful. The
 // browser filters datalist suggestions by the entire current shader name.
-export function shaderChoices(original,cardNames,game) {
+export function shaderChoices(original,cardNames,game,version) {
   const choices=new Map(),seen=new Set();
   function add(group,name){
     if(!name||seen.has(name))return;
@@ -27,9 +27,11 @@ export function shaderChoices(original,cardNames,game) {
   }
   add("",original);
   for(const name of ["KKUTS","KKUSS","KKUTSalpha","KKUSSalpha"])add("常用",name);
-  for(const name of cardNames)add("卡内着色器",name);
-  for(const name of [...shaderProfiles.keys(),...azNames,...(game==="kks"?[]:kkltNames),"Standard","Unlit/Texture"])
-    add(name.startsWith("Shader Forge/")?"Shader Forge":shaderFamily(name),name);
+  // Keep the current assignment available for undo, but list the other
+  // KKLT shaders only in the verified edition's group.
+  for(const name of cardNames)if(!name?.startsWith("KKLT/"))add("卡内着色器",name);
+  for(const name of [...shaderProfiles.keys(),...azNames,...(game==="kks"?[]:kkltNamesFor(version)),"Standard","Unlit/Texture"])
+    add(name.startsWith("Shader Forge/")?"Shader Forge":shaderFamily(name,game,version),name);
   return choices;
 }
 const encode=file=>new Promise((resolve,reject)=>{
@@ -39,7 +41,24 @@ const encode=file=>new Promise((resolve,reject)=>{
   reader.readAsDataURL(file);
 });
 
-export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
+// Match the desktop picker's PNG boundary check. A character or coordinate
+// card also decodes as an image, but carries private data after the first IEND.
+export function materialPNGError(data){
+  const invalid="model.me_drop_invalid",h=new DataView(data);
+  if(h.byteLength<33||h.getUint32(0)!==0x89504e47||h.getUint32(4)!==0x0d0a1a0a||
+     h.getUint32(8)!==13||h.getUint32(12)!==0x49484452)return invalid;
+  const w=h.getUint32(16),height=h.getUint32(20);
+  if(!w||!height)return invalid;
+  if(w>8192||height>8192||w*height>32*1024*1024)return "model.me_drop_dimensions";
+  for(let offset=8;offset+12<=h.byteLength;){
+    const size=h.getUint32(offset),end=offset+size+12;
+    if(h.getUint32(offset+4)===0x49454e44)return size===0&&end===h.byteLength?null:invalid;
+    offset=end;
+  }
+  return invalid;
+}
+
+export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry,resume) {
   const session=viewer.materialSession,{groups,objects,apply}=session;
   const targetFor=key=>groups.get(key)||objects.get(key);
   const undo=[],redo=[],custom=new Map();
@@ -66,10 +85,11 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   const panel=document.getElementById("model-material"),page=document.getElementById("model-page");
   const accessorySlot=()=>object?.object===2?object.slot:!object&&active?.object===2?active.slot:null;
   function outline(){
-    const visible=page.dataset.panel==="material"&&!panel.hidden&&!panel.hasAttribute("data-unbound-slot");
+    const visible=!batching&&page.dataset.panel==="material"&&!panel.hidden&&!panel.hasAttribute("data-unbound-slot");
     session.outline(!disposed&&!outlineHidden&&!comparing&&visible&&!page.hidden&&!page.hasAttribute("data-clean")&&
       object&&!object.dormant&&!object.hidden?object:null);
   }
+  let batching=false;
   const watch=new MutationObserver(()=>{
     if(page.hidden||panel.hidden||page.dataset.panel!=="material")popup?.close();
     outline();
@@ -122,7 +142,8 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     pickColor,viewTexture,paintChip,
     edited:delta,texture:session.texture,hex,status,copy:parameters,paste:pasteParameters,
     uv:textureValues,setUV,replace:replacePNG,exportPNG,removeTexture,syncRemove,textureID,
-    range:key=>packageProfile(fieldSource?.shader,info.game)?.ranges[key],
+    control:key=>packageProfile(fieldSource?.shader,info.game,info.kkltVersion)?.controls?.[key],
+    range:key=>packageProfile(fieldSource?.shader,info.game,info.kkltVersion)?.ranges[key],
     value:(kind,key)=>delta(kind,key)?.value??baseFor(kind,key),
     set(kind,key,value){
       const original=baseFor(kind,key);
@@ -165,6 +186,8 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     get("compare").textContent=comparing?"返回编辑":"对比原材质";
     get("compare").setAttribute("aria-pressed",String(comparing));
     get("save").disabled=!canSaveMaterials();
+    get("batch-open").hidden=readonly||!sculpt?.available()||!eligible(active);
+    get("batch-open").disabled=locked()||!!pending.size||!!errors.size;
     get("footer").hidden=readonly&&!sculpt?.available();
     sculpt?.syncMaterials();
     get("reset").disabled=!n||saving||reading||comparing;
@@ -288,10 +311,11 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     const key=get("float").value;
     const value=delta("float",key)?.value[0]??fieldSource.floats?.[key]??0;
     const bar=get("slider");
-    const range=packageProfile(fieldSource.shader,info.game)?.ranges[key];
+    const profile=packageProfile(fieldSource.shader,info.game,info.kkltVersion);
+    const range=profile?.ranges[key];
     bar.min=Math.min(range?.[0]??0,value);
     bar.max=Math.max(range?.[1]??(/Power|Scale|Emission|Width|rimpower/.test(key)?2:1),value);
-    bar.step="any";
+    bar.step=profile?.controls?.[key]&&Number.isInteger(value)?"1":"any";
     bar.value=value;get("number").value=round(value);
   }
   function number(value) {
@@ -345,8 +369,8 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     const {mesh,index}=active.bindings[0];
     const slot=mesh.material[index].userData.textureSlots?.get(key);
     const edit=comparing?null:delta("texture",key),file=edit?.file,id=textureID(textureBase(),edit);
-    const mapped=packageProfile(fieldSource?.shader,info.game)?.textures.includes(key);
-    const status=mapped&&(file||id)?shaderFamily(fieldSource.shader)+" 贴图已指定":slot?.status || (id||file?"当前预览未使用":"未绑定贴图");
+    const mapped=packageProfile(fieldSource?.shader,info.game,info.kkltVersion)?.textures.includes(key);
+    const status=mapped&&(file||id)?shaderFamily(fieldSource.shader,info.game,info.kkltVersion)+" 贴图已指定":slot?.status || (id||file?"当前预览未使用":"未绑定贴图");
     const dimensions=slot?.width?" · "+slot.width+" × "+slot.height:"";
     get("size").textContent=(file?file.name+" · ":"")+status+dimensions;
   }
@@ -387,21 +411,45 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   }
   get("texture").onchange=()=>{showTexture();refresh(false);};
   get("view-map").onclick=e=>viewTexture(e.currentTarget,get("texture").value,get("texture").selectedOptions[0].text);
-  async function replacePNG(key){
-    if(locked()||disposed||!key)return;
-    if(!api?.ModelChooseMaterialPNG){
+  async function replacePNG(key,files){
+    if(locked()||disposed||readonly||!active||!key||sculpt?.busy())return;
+    if(!files&&!api?.ModelChooseMaterialPNG){
       get("texture").value=key;
       get("file").click();
       return;
     }
     const target=active;
+    const warn=code=>{if(!disposed&&active===target)window.onionI18n.bind(get("status"),code);};
+    if(files&&files.length!==1)return warn("model.me_drop_single");
     reading=true;refresh();
     try{
-      const selected=await api.ModelChooseMaterialPNG(info.id);
-      if(!selected?.data||disposed||active!==target)return;
-      const data=Uint8Array.fromBase64?Uint8Array.fromBase64(selected.data):Uint8Array.from(atob(selected.data),c=>c.charCodeAt(0));
-      await applyPNG(key,new File([data],selected.name,{type:"image/png"}));
-    }catch(error){status(String(error));}
+      const used=all().reduce((n,d)=>n+(d.file?.size||0),0)-(delta("texture",key)?.file?.size||0);
+      const limit=Math.min(16*1024*1024,48*1024*1024-used);
+      let name,data;
+      if(files){
+        const source=files[0];
+        if(source.size>limit)return warn("model.me_drop_limit");
+        name=source.name;
+        data=await source.arrayBuffer();
+      }else{
+        const selected=await api.ModelChooseMaterialPNG(info.id);
+        if(!selected?.data||disposed||active!==target)return;
+        name=selected.name;
+        data=(Uint8Array.fromBase64?Uint8Array.fromBase64(selected.data):Uint8Array.from(atob(selected.data),c=>c.charCodeAt(0))).buffer;
+      }
+      if(data.byteLength>limit)return warn("model.me_drop_limit");
+      const error=materialPNGError(data);
+      if(error)return warn(error);
+      // Preserve the validated bytes if the source is overwritten before export.
+      const file=new File([data],name,{type:"image/png"});
+      const bitmap=await createImageBitmap(file,{imageOrientation:"flipY",premultiplyAlpha:"none",colorSpaceConversion:"none"});
+      if(disposed||active!==target){bitmap.close();return;}
+      get("texture").value=key;
+      textureChange(key,{bitmap,file,removeTexture:false});showTexture();
+    }catch(error){
+      if(error?.name==="InvalidStateError"||error?.name==="NotReadableError")warn("model.me_drop_invalid");
+      else status(String(error));
+    }
     finally{reading=false;refresh();}
   }
   get("replace").onclick=()=>replacePNG(get("texture").value);
@@ -417,35 +465,18 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     }catch(e){status(String(e));}
     finally{reading=false;refresh();}
   }
-  get("file").onchange=async e=>{
+  get("file").onchange=e=>{
     const file=e.target.files[0];e.target.value="";
-    if (!file||disposed||locked()) return;
-    reading=true;refresh();
-    try{await applyPNG(get("texture").value,file);}
-    catch(error){status(String(error));}
-    finally{reading=false;refresh();}
+    if(file)void replacePNG(get("texture").value,[file]);
   };
-  async function applyPNG(key,file){
-    const target=active;
-    const bytes=all().reduce((n,d)=>n+(d.file?.size||0),0)-(delta("texture",key)?.file?.size||0);
-    if (file.size>16*1024*1024||bytes+file.size>48*1024*1024) throw Error("单张贴图上限 16 MB，合计 48 MB");
-    const h=new DataView(await file.slice(0,24).arrayBuffer());
-    if (h.byteLength<24||h.getUint32(0)!==0x89504e47||h.getUint32(4)!==0x0d0a1a0a) throw Error("请选择 PNG 文件");
-    const w=h.getUint32(16),height=h.getUint32(20);
-    if (w>8192||height>8192||w*height>32*1024*1024) throw Error("贴图尺寸过大");
-    const bitmap=await createImageBitmap(file,{imageOrientation:"flipY",premultiplyAlpha:"none",colorSpaceConversion:"none"});
-    if (disposed||active!==target) {bitmap.close();return;}
-    get("texture").value=key;
-    textureChange(key,{bitmap,file,removeTexture:false});showTexture();
-  }
   get("remove").onclick=()=>removeTexture(get("texture").value);
   const shaderSelect=get("shader"),manual=get("shader-name");
   const cardShaders=new Set([...groups.values()].map(g=>g.source.shader));
   function loadShaders(){
     const list=document.createDocumentFragment();
-    for(const [label,names] of shaderChoices(active.source.shader,cardShaders,info.game)){
+    for(const [label,names] of shaderChoices(active.source.shader,cardShaders,info.game,info.kkltVersion)){
       const group=label?document.createElement("optgroup"):list;
-      if(label){group.label=label;list.append(group);}
+      if(label){group.label=label==="KKLT"&&info.kkltVersion?"KKLT "+info.kkltVersion:label;list.append(group);}
       for(const name of names)option(group,name,name);
     }
     shaderSelect.replaceChildren(list);
@@ -609,10 +640,11 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     get("target").textContent=targets.length>1?"共享材质 · 修改将作用于 "+targets.length+" 个渲染器":targets[0];
     get("target").title=targets.join(" · ");
     const more=custom.get(active.key)||{};
-    const profile=packageProfile(source.shader,info.game);
+    const profile=packageProfile(source.shader,info.game,info.kkltVersion);
     properties("color",[...Object.keys(source.colors||{}),...more.color||[]],colorNames,profile?.defaults._BaseColor?"_BaseColor":"_Color");
     properties("float",[...Object.keys(source.floats||{}).filter(k=>Number.isFinite(source.floats[k])),...more.float||[]],floatNames);
-    const maps=[...source.textures.map(t=>t.property),...profile?.textures||[],...more.texture||[]];
+    const maps=[...source.textures.map(t=>t.property),...profile?.textures||[],...more.texture||[]]
+      .filter(key=>!profile?.cubemaps?.includes(key));
     properties("texture",maps,mapNames,maps.includes("_BaseMap")&&!maps.includes("_MainTex")?"_BaseMap":"_MainTex");
     for(const [id,key] of prior)if([...get(id).options].some(o=>o.value===key))get(id).value=key;
     advanced();
@@ -692,15 +724,42 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   };
   get("apply").onclick=()=>sculpt?.run(false);
   get("save").onclick=()=>sculpt?.available()?sculpt.run(true):saveMaterials();
-  async function materialRecords(outfitOnly=false){
+  async function materialRecords(outfitOnly=false,rows=all()){
     const records=[];
-    for (const {bitmap,file,...change} of all()) {
+    for (const {bitmap,file,...change} of rows) {
       if(outfitOnly&&change.object!==1&&change.object!==2)continue;
       if(file)change.png=await encode(file);
       records.push(change);
     }
     return records;
   }
+  function eligible(group){
+    return (group?.object===1||group?.object===2)&&group.bindings.length>0&&!group.dormant;
+  }
+  async function batch(property,files=[],entries=[]){
+    if(disposed||locked()||readonly||!eligible(active))return;
+    if(!sculpt?.available()||sculpt.pending()||sculpt.busy()||pending.size||errors.size||
+       page.matches("[data-unity-pending],[data-unity-error],[data-mmd-playing]")){
+      window.onionI18n.bind(get("status"),"model.batch.busy");return;
+    }
+    batching=reading=true;refresh();viewer.speed(0);status("");
+    try{
+      const {openOutfitBatch}=await import("./model-batch-panel.js");
+      if(disposed)return;
+      const fields=(kind)=>[...get(kind).options].map(o=>[o.value,o.dataset.title]);
+      await openOutfitBatch({api,viewer,info,active,property,files,entries,valid:()=>!disposed,
+        textures:fields("texture"),colors:fields("color"),color:get("color").value,
+        original:key=>baseFor("color",key),pngError:materialPNGError,
+        groups:[...groups.values()].filter(eligible),drafts:new Map(drafts),
+        records:rows=>materialRecords(true,rows)});
+    }catch(error){status(String(error?.message||error));}
+    finally{
+      batching=reading=false;
+      if(!disposed){refresh();resume?.();window.onionModelControls?.refreshWardrobe();}
+    }
+  }
+  window.onionI18n.bind(get("batch-open"),"model.batch.open");
+  get("batch-open").onclick=()=>batch(get("texture").value);
   async function saveMaterials(){
     saving=true;refresh();
     try {
@@ -755,7 +814,13 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     get count(){return all().length},
     get canSave(){return canSaveMaterials()},
     save:saveMaterials,
+    dropTexture(key,files,entries=[]){
+      key??=get("texture").value;
+      if(eligible(active)&&(files.length>1||entries.some(e=>e.isDirectory)))return batch(key,files,entries);
+      return replacePNG(key,files);
+    },
     outfitRecords:()=>materialRecords(true),
+    coverViewer:viewer,
     focusPart(kind,slot){
       const matches=[...objects.values()].filter(o=>o.object===kind&&o.slot===slot&&!o.dormant);
       const target=matches.find(o=>!o.hidden)||matches[0];
